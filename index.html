@@ -1,0 +1,1054 @@
+<!DOCTYPE html>
+<!--
+  CONSOLE SETUP CHECKLIST:
+  1. Firestore Security Rules: Must be configured to `allow read, write: if request.auth != null;` to permit profile mapping creation.
+  2. Auth Sign-in Methods: Ensure the Google Identity Provider is actively enabled.
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Humsafar Dashboard</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%2310b981'/><path d='M50 20L80 50L50 80L20 50Z' fill='white'/></svg>">
+  
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: { brand: '#10b981' },
+          keyframes: {
+            'gradient-xy': {
+              '0%, 100%': {
+                'background-size': '400% 400%',
+                'background-position': 'left center'
+              },
+              '50%': {
+                'background-size': '200% 200%',
+                'background-position': 'right center'
+              }
+            }
+          },
+          animation: {
+            'gradient-xy': 'gradient-xy 15s ease infinite'
+          }
+        }
+      }
+    }
+  </script>
+  
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  
+  <style>
+    .hide-scrollbar::-webkit-scrollbar { display: none; }
+    .hide-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    .markdown-content p { margin-bottom: 0.5rem; }
+    .markdown-content p:last-child { margin-bottom: 0; }
+    .markdown-content ul { list-style-type: disc; margin-left: 1.5rem; margin-bottom: 0.5rem; }
+    .markdown-content strong { font-weight: 600; color: #34d399; }
+    
+    /* Dynamic Mesh Gradient Background */
+    @keyframes meshBreathe {
+      0% { background-position: 0% 50%; }
+      50% { background-position: 100% 50%; }
+      100% { background-position: 0% 50%; }
+    }
+    .bg-mesh-gradient {
+      position: absolute;
+      inset: -50%;
+      background: radial-gradient(circle at 50% 50%, rgba(16, 185, 129, 0.15) 0%, transparent 40%),
+                  radial-gradient(circle at 80% 20%, rgba(14, 165, 233, 0.1) 0%, transparent 40%),
+                  radial-gradient(circle at 20% 80%, rgba(99, 102, 241, 0.1) 0%, transparent 40%);
+      background-size: 200% 200%;
+      animation: meshBreathe 15s ease infinite;
+      z-index: -1;
+    }
+
+    /* Mitra Thinking Dots */
+    @keyframes thinkingBounce {
+      0%, 80%, 100% { transform: translateY(0); opacity: 0.4; }
+      40% { transform: translateY(-6px); opacity: 1; }
+    }
+    .thinking-dot {
+      width: 8px; height: 8px;
+      background: #10b981;
+      border-radius: 50%;
+      animation: thinkingBounce 1.2s ease-in-out infinite;
+    }
+    .thinking-dot:nth-child(2) { animation-delay: 0.2s; }
+    .thinking-dot:nth-child(3) { animation-delay: 0.4s; }
+  </style>
+</head>
+<body class="bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-50 min-h-screen font-sans antialiased transition-colors duration-300">
+  <div id="root"></div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.11.1/firebase-app.js";
+    import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, updateProfile, GoogleAuthProvider, signInWithPopup } from "https://www.gstatic.com/firebasejs/10.11.1/firebase-auth.js";
+    import { getFirestore, collection, doc, setDoc, getDoc, getDocs, onSnapshot, query, where, updateDoc, deleteDoc, addDoc, serverTimestamp, orderBy } from "https://www.gstatic.com/firebasejs/10.11.1/firebase-firestore.js";
+    import { firebaseConfig, GEMINI_API_KEY } from "./config.js";
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+
+    window.fbAuth = auth;
+    window.fbDb = db;
+    window.fbMethods = { onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, updateProfile, GoogleAuthProvider, signInWithPopup, collection, doc, setDoc, getDoc, getDocs, onSnapshot, query, where, updateDoc, deleteDoc, addDoc, serverTimestamp, orderBy };
+    window.GEMINI_API_KEY = GEMINI_API_KEY;
+    window.dispatchEvent(new Event('firebase-ready'));
+  </script>
+
+  <script type="text/babel">
+    const { useState, useEffect, useRef, useMemo, useCallback } = React;
+    const GEMINI_API_KEY = window.GEMINI_API_KEY;
+
+    const Icon = ({ name, size = 24, className = "" }) => {
+      const iconRef = useRef(null);
+      useEffect(() => {
+        if (iconRef.current) {
+          iconRef.current.innerHTML = '';
+          const iconNode = lucide.createElement(lucide.icons[name]);
+          iconNode.setAttribute('width', size);
+          iconNode.setAttribute('height', size);
+          iconNode.setAttribute('class', className);
+          iconRef.current.appendChild(iconNode);
+        }
+      }, [name, size, className]);
+      return <span ref={iconRef} className="inline-flex items-center justify-center"></span>;
+    };
+
+    const generateDateKey = (year, month, day) => {
+      const mm = String(month + 1).padStart(2, '0');
+      const dd = String(day).padStart(2, '0');
+      return `${year}-${mm}-${dd}`;
+    };
+
+    // --- VIEW 1: LANDING ---
+    const Landing = ({ onNavAuth }) => {
+      const [isScrolled, setIsScrolled] = useState(false);
+
+      useEffect(() => {
+        const handleScroll = () => setIsScrolled(window.scrollY > 20);
+        window.addEventListener('scroll', handleScroll, { passive: true });
+        return () => window.removeEventListener('scroll', handleScroll);
+      }, []);
+
+      return (
+      <div className="min-h-screen flex flex-col bg-gradient-to-br from-slate-50 via-emerald-50 to-blue-50 dark:from-slate-950 dark:via-emerald-950/20 dark:to-slate-900 animate-gradient-xy text-slate-900 dark:text-white transition-colors duration-300 relative overflow-hidden">
+        
+        {/* Subtle Background Elements */}
+        <div className="fixed inset-0 overflow-hidden pointer-events-none z-0">
+          <div className="absolute top-0 inset-x-0 h-96 bg-gradient-to-b from-emerald-500/10 to-transparent"></div>
+          <div className="absolute top-1/4 -left-64 w-96 h-96 bg-emerald-400/20 rounded-full mix-blend-multiply filter blur-3xl opacity-70 animate-pulse"></div>
+          <div className="absolute top-1/3 -right-64 w-96 h-96 bg-blue-400/20 rounded-full mix-blend-multiply filter blur-3xl opacity-70 animate-pulse" style={{animationDelay: '2s'}}></div>
+          <div className="bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] dark:bg-[radial-gradient(#1f2937_1px,transparent_1px)] [background-size:24px_24px] absolute inset-0 opacity-50"></div>
+        </div>
+
+        {/* Dynamic Sticky Pill Header */}
+        <nav className={`fixed left-0 right-0 z-50 transition-all duration-500 ease-in-out ${
+          isScrolled 
+            ? 'top-4 max-w-4xl mx-auto rounded-full bg-white/80 dark:bg-slate-900/80 backdrop-blur-md shadow-lg border border-slate-200/50 dark:border-slate-700/50 py-3 px-6' 
+            : 'top-0 w-full bg-transparent py-6 px-6 sm:px-12 max-w-7xl mx-auto'
+        }`}>
+          <div className="flex items-center justify-between w-full">
+            <div className="flex items-center space-x-3">
+              <div className="w-10 min-w-[44px] h-10 min-h-[44px] bg-emerald-500 rounded-xl flex items-center justify-center shadow-lg shadow-emerald-500/20 transition-transform duration-300 hover:rotate-12">
+                <Icon name="Compass" size={24} className="text-white" />
+              </div>
+              <span className="text-xl font-bold tracking-tight">Humsafar</span>
+            </div>
+            
+            <div className="hidden md:flex items-center space-x-8 text-sm font-medium">
+               <button onClick={() => document.getElementById('about-us')?.scrollIntoView({ behavior: 'smooth' })} className="text-slate-600 dark:text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition-all duration-300 ease-out px-3 py-2 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md active:bg-slate-200 dark:active:bg-slate-700">About Us</button>
+               <button onClick={() => document.getElementById('how-to-use')?.scrollIntoView({ behavior: 'smooth' })} className="text-slate-600 dark:text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition-all duration-300 ease-out px-3 py-2 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md active:bg-slate-200 dark:active:bg-slate-700">How to Use</button>
+            </div>
+
+            <button onClick={onNavAuth} className="text-sm font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:text-emerald-600 dark:hover:text-emerald-400 px-5 py-2.5 rounded-full border border-slate-200 dark:border-slate-700 shadow-sm transition-all duration-300 ease-out hover:-translate-y-1 hover:scale-[1.02] hover:shadow-lg hover:shadow-emerald-500/30 active:scale-95">
+              Login
+            </button>
+          </div>
+        </nav>
+
+        <main className="flex-1 flex flex-col z-10 w-full max-w-7xl mx-auto">
+          
+          {/* 1. Refined Hero Section */}
+          <section className="flex flex-col items-center justify-center text-center px-4 pt-40 pb-24 md:pt-48 md:pb-32 w-full">
+            <div className="inline-flex items-center space-x-2 bg-emerald-500/10 border border-emerald-500/20 rounded-full px-4 py-1.5 mb-8 backdrop-blur-sm">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+              <span className="text-xs font-medium text-emerald-700 dark:text-emerald-300 uppercase tracking-wider">The Future of Focused Learning</span>
+            </div>
+            <h1 className="text-6xl md:text-8xl font-extrabold tracking-tight mb-8 leading-tight text-slate-900 dark:text-white max-w-5xl mx-auto">
+              Master your <span className="text-emerald-500 relative inline-block">journey<svg className="absolute -bottom-2 w-full h-3 text-emerald-200 dark:text-emerald-900/50 -z-10" viewBox="0 0 100 10" preserveAspectRatio="none"><path d="M0 5 Q 50 10 100 5" stroke="currentColor" strokeWidth="8" fill="none"/></svg></span>,<br/>one day at a time.
+            </h1>
+            <p className="text-xl md:text-2xl text-slate-600 dark:text-slate-400 max-w-3xl mx-auto mb-12 leading-relaxed">
+              Stop drifting. Start tracking. A singular, focused environment to build consistency, log daily deep work, and actually finish what you start.
+            </p>
+            <div className="flex flex-col sm:flex-row items-center justify-center space-y-4 sm:space-y-0 sm:space-x-6">
+               <button onClick={onNavAuth} className="w-full sm:w-auto flex items-center justify-center space-x-2 bg-emerald-500 hover:bg-emerald-600 text-white px-8 py-4 rounded-full text-lg font-semibold transition-all duration-300 ease-out hover:-translate-y-1 hover:scale-[1.02] hover:shadow-lg hover:shadow-emerald-500/30 active:scale-95 group">
+                 <span>Get Started</span>
+                 <Icon name="ArrowRight" size={20} className="group-hover:translate-x-1 transition-transform duration-300" />
+               </button>
+               <button onClick={() => document.getElementById('how-to-use')?.scrollIntoView({ behavior: 'smooth' })} className="w-full sm:w-auto flex items-center justify-center space-x-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 px-8 py-4 rounded-full text-lg font-semibold transition-all duration-300 ease-out hover:-translate-y-1 hover:scale-[1.02] hover:shadow-lg hover:border-emerald-500/30 active:scale-95">
+                 <span>See how it works</span>
+               </button>
+            </div>
+            
+            {/* Tech Student Banner */}
+            <div className="mt-16 w-full text-center relative z-10">
+               <p className="text-[11px] font-bold text-slate-400 dark:text-slate-500 tracking-[0.2em] uppercase mb-6">Built for the Modern Tech Student</p>
+               <div className="flex items-center justify-center space-x-12 opacity-50 dark:opacity-40 grayscale hover:grayscale-0 transition-all duration-500">
+                  <Icon name="Code2" size={28} className="text-slate-500 hover:text-emerald-500 transition-colors duration-300 cursor-pointer" />
+                  <Icon name="TerminalSquare" size={28} className="text-slate-500 hover:text-emerald-500 transition-colors duration-300 cursor-pointer" />
+                  <Icon name="Cpu" size={28} className="text-slate-500 hover:text-emerald-500 transition-colors duration-300 cursor-pointer" />
+                  <Icon name="Globe2" size={28} className="text-slate-500 hover:text-emerald-500 transition-colors duration-300 cursor-pointer" />
+               </div>
+            </div>
+
+            {/* Feature Bento Grid */}
+            <div className="mt-20 w-full max-w-5xl mx-auto grid grid-cols-1 md:grid-cols-3 gap-6 text-left">
+               
+               {/* 1. Mitra AI Coach (Large Left) */}
+               <div className="md:col-span-2 bg-emerald-600 dark:bg-emerald-700 rounded-3xl p-8 flex flex-col justify-center text-white shadow-xl hover:-translate-y-1 transition-transform duration-300">
+                  <Icon name="Sparkles" size={40} className="mb-6 opacity-90" />
+                  <h3 className="text-2xl font-bold mb-3 tracking-tight">Mitra AI Study Coach</h3>
+                  <p className="text-emerald-100 text-lg leading-relaxed max-w-md">
+                    An integrated Gemini AI that reads your exact course progress and provides personalized, context-aware motivational advice.
+                  </p>
+               </div>
+
+               {/* 2. Unbreakable Streaks (Top Right) */}
+               <div className="bg-white dark:bg-slate-900 rounded-3xl p-8 flex flex-col justify-center border border-slate-200 dark:border-slate-800 shadow-xl hover:-translate-y-1 transition-transform duration-300">
+                  <div className="w-12 h-12 bg-orange-100 dark:bg-orange-900/30 text-orange-500 rounded-xl flex items-center justify-center mb-6">
+                     <Icon name="Flame" size={24} />
+                  </div>
+                  <h3 className="text-xl font-bold mb-3 text-slate-900 dark:text-white tracking-tight">Unbreakable Streaks</h3>
+                  <p className="text-slate-600 dark:text-slate-400 text-sm leading-relaxed">
+                    Psychological momentum engine. Miss a day, and the fire goes out.
+                  </p>
+               </div>
+
+               {/* 3. Data-Driven Analytics (Bottom Left) */}
+               <div className="bg-white dark:bg-slate-900 rounded-3xl p-8 flex flex-col justify-center border border-slate-200 dark:border-slate-800 shadow-xl hover:-translate-y-1 transition-transform duration-300">
+                  <div className="w-12 h-12 bg-blue-100 dark:bg-blue-900/30 text-blue-500 rounded-xl flex items-center justify-center mb-6">
+                     <Icon name="BarChart3" size={24} />
+                  </div>
+                  <h3 className="text-xl font-bold mb-3 text-slate-900 dark:text-white tracking-tight">Data-Driven Analytics</h3>
+                  <p className="text-slate-600 dark:text-slate-400 text-sm leading-relaxed">
+                    Visual progress bars and area charts quantifying your actual workload.
+                  </p>
+               </div>
+
+               {/* 4. Real-Time Cloud Sync (Bottom Right Large) */}
+               <div className="md:col-span-2 bg-[#0f172a] dark:bg-black rounded-3xl p-8 flex flex-col justify-center border border-slate-800 shadow-xl hover:-translate-y-1 transition-transform duration-300">
+                  <Icon name="Cloud" size={40} className="mb-6 text-slate-400" />
+                  <h3 className="text-2xl font-bold mb-3 text-white tracking-tight">Real-Time Cloud Sync</h3>
+                  <p className="text-slate-400 text-lg leading-relaxed max-w-md">
+                    Powered by Firebase Firestore. Your curriculum state is securely stored and instantly available across all your devices.
+                  </p>
+               </div>
+               
+            </div>
+          </section>
+
+          {/* 2. About Us */}
+          <section id="about-us" className="py-24 px-4 w-full">
+            <div className="max-w-4xl mx-auto bg-white/60 dark:bg-slate-900/60 backdrop-blur-2xl border border-slate-200 dark:border-slate-800 rounded-3xl p-10 md:p-16 text-center transition-all duration-300 ease-out hover:-translate-y-2 hover:shadow-2xl hover:border-emerald-500/30 cursor-pointer group">
+               <div className="w-16 h-16 mx-auto bg-emerald-100 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400 rounded-2xl flex items-center justify-center mb-8 transition-transform duration-300 group-hover:scale-110 group-hover:text-emerald-500">
+                  <Icon name="Heart" size={32} />
+               </div>
+               <h2 className="text-3xl md:text-4xl font-bold text-slate-900 dark:text-white mb-6">Why We Built This</h2>
+               <p className="text-lg md:text-xl text-slate-600 dark:text-slate-400 leading-relaxed font-medium">
+                 Built out of necessity. We realized that staying consistent with learning is hard when you're overwhelmed with scattered resources. We started this platform to give people a singular, focused environment to track their progress, stay motivated, and actually finish what they start. This isn't just a tool; it's your daily companion for growth.
+               </p>
+            </div>
+          </section>
+
+          {/* 3. How to Use (Bento Box) */}
+          <section id="how-to-use" className="py-24 px-4 w-full">
+            <div className="text-center mb-16">
+              <h2 className="text-3xl md:text-5xl font-bold text-slate-900 dark:text-white mb-6">How to Use Humsafar</h2>
+              <p className="text-lg text-slate-600 dark:text-slate-400 max-w-2xl mx-auto">Three simple steps to transform your learning trajectory.</p>
+            </div>
+            
+            <div className="grid md:grid-cols-3 gap-8 max-w-6xl mx-auto">
+              
+              <div className="bg-white/70 dark:bg-slate-900/70 backdrop-blur-xl p-8 rounded-3xl border border-slate-200 dark:border-slate-800 text-center transition-all duration-300 ease-out hover:-translate-y-2 hover:shadow-2xl hover:border-emerald-500/30 cursor-pointer group">
+                <div className="w-20 h-20 bg-blue-100 dark:bg-blue-900/30 rounded-2xl flex items-center justify-center mx-auto mb-8 transition-transform duration-300 group-hover:scale-110">
+                  <Icon name="ListTodo" size={40} className="text-blue-600 dark:text-blue-400 group-hover:text-emerald-500 transition-colors duration-300" />
+                </div>
+                <h3 className="text-2xl font-bold mb-4 text-slate-900 dark:text-white">Step 1: Set Your Goals</h3>
+                <p className="text-slate-600 dark:text-slate-400 leading-relaxed text-lg">Easily add your courses, modules, or daily tasks.</p>
+              </div>
+
+              <div className="bg-white/70 dark:bg-slate-900/70 backdrop-blur-xl p-8 rounded-3xl border border-slate-200 dark:border-slate-800 text-center transition-all duration-300 ease-out hover:-translate-y-2 hover:shadow-2xl hover:border-emerald-500/30 cursor-pointer group">
+                <div className="w-20 h-20 bg-orange-100 dark:bg-orange-900/30 rounded-2xl flex items-center justify-center mx-auto mb-8 transition-transform duration-300 group-hover:scale-110">
+                  <Icon name="CalendarDays" size={40} className="text-orange-600 dark:text-orange-400 group-hover:text-emerald-500 transition-colors duration-300" />
+                </div>
+                <h3 className="text-2xl font-bold mb-4 text-slate-900 dark:text-white">Step 2: Track Daily</h3>
+                <p className="text-slate-600 dark:text-slate-400 leading-relaxed text-lg">Use our intuitive dashboard to mark your progress and build unbreakable streaks.</p>
+              </div>
+
+              <div className="bg-white/70 dark:bg-slate-900/70 backdrop-blur-xl p-8 rounded-3xl border border-slate-200 dark:border-slate-800 text-center transition-all duration-300 ease-out hover:-translate-y-2 hover:shadow-2xl hover:border-emerald-500/30 cursor-pointer group">
+                <div className="w-20 h-20 bg-emerald-100 dark:bg-emerald-900/30 rounded-2xl flex items-center justify-center mx-auto mb-8 transition-transform duration-300 group-hover:scale-110">
+                  <Icon name="LineChart" size={40} className="text-emerald-600 dark:text-emerald-400 group-hover:text-emerald-500 transition-colors duration-300" />
+                </div>
+                <h3 className="text-2xl font-bold mb-4 text-slate-900 dark:text-white">Step 3: Analyze & Master</h3>
+                <p className="text-slate-600 dark:text-slate-400 leading-relaxed text-lg">Watch your data grow with beautiful charts that keep you motivated and on track.</p>
+              </div>
+
+            </div>
+          </section>
+
+        </main>
+
+        {/* 4. Final CTA & Footer */}
+        <div className="mt-24 w-full bg-slate-900 dark:bg-black relative z-20 overflow-hidden">
+           <div className="absolute inset-0 bg-emerald-500/5 mix-blend-overlay"></div>
+           <div className="max-w-5xl mx-auto px-4 py-24 md:py-32 text-center relative z-10">
+              <h2 className="text-4xl md:text-6xl font-extrabold text-white mb-8">Ready to take control of your learning journey?</h2>
+              <button onClick={onNavAuth} className="bg-emerald-500 hover:bg-emerald-600 text-white px-10 py-5 rounded-full text-xl font-bold transition-all duration-300 ease-out hover:-translate-y-1 hover:scale-[1.02] hover:shadow-lg hover:shadow-emerald-500/30 active:scale-95">
+                Get Started for Free
+              </button>
+           </div>
+           
+           <footer className="border-t border-slate-800 py-12">
+              <div className="max-w-7xl mx-auto px-6 flex flex-col md:flex-row justify-between items-center gap-6">
+                 <div className="flex items-center space-x-3">
+                   <div className="w-8 h-8 bg-emerald-500 rounded-lg flex items-center justify-center">
+                     <Icon name="Compass" size={18} className="text-white" />
+                   </div>
+                   <span className="text-xl font-bold text-white tracking-tight">Humsafar</span>
+                 </div>
+                 <div className="text-slate-400 text-sm">
+                    &copy; 2026 Humsafar Inc. All rights reserved.
+                 </div>
+                 <div className="flex space-x-6 text-sm text-slate-400">
+                    <button className="hover:text-emerald-400 transition-colors">Privacy Policy</button>
+                    <button className="hover:text-emerald-400 transition-colors">Terms of Service</button>
+                    <div className="flex space-x-4 ml-4">
+                       <button className="hover:text-white transition-colors"><Icon name="Twitter" size={20} /></button>
+                       <button className="hover:text-white transition-colors"><Icon name="Github" size={20} /></button>
+                    </div>
+                 </div>
+              </div>
+           </footer>
+        </div>
+
+      </div>
+      );
+    };
+    // --- VIEW 2: AUTH FLOW ---
+    const Auth = ({ onNavLanding }) => {
+      const [isSignUp, setIsSignUp] = useState(false);
+      const [email, setEmail] = useState('');
+      const [password, setPassword] = useState('');
+      const [username, setUsername] = useState('');
+      const [error, setError] = useState('');
+      const [loading, setLoading] = useState(false);
+
+      const handleGoogleSignIn = async () => {
+        setError('');
+        setLoading(true);
+        const { GoogleAuthProvider, signInWithPopup } = window.fbMethods;
+        const provider = new GoogleAuthProvider();
+        try {
+          await signInWithPopup(window.fbAuth, provider);
+        } catch (err) {
+          setError(err.message);
+          setLoading(false);
+        }
+      };
+
+      const handleSubmit = async (e) => {
+        e.preventDefault();
+        setError('');
+        setLoading(true);
+        const { signInWithEmailAndPassword, createUserWithEmailAndPassword, updateProfile } = window.fbMethods;
+        try {
+          if (isSignUp) {
+            const userCred = await createUserWithEmailAndPassword(window.fbAuth, email, password);
+            await updateProfile(userCred.user, { displayName: username });
+            window.dispatchEvent(new Event('auth-updated'));
+          } else {
+            await signInWithEmailAndPassword(window.fbAuth, email, password);
+          }
+        } catch (err) {
+          setError(err.message);
+          setLoading(false);
+        }
+      };
+
+      return (
+        <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50 dark:bg-slate-950 p-4 relative overflow-hidden transition-colors duration-300">
+          <div className="fixed inset-0 overflow-hidden pointer-events-none z-0"><div className="bg-mesh-gradient dark:opacity-20"></div></div>
+          <div className="absolute top-6 left-6 cursor-pointer text-slate-500 hover:text-slate-900 dark:hover:text-white transition-colors z-20 bg-white/50 dark:bg-black/20 p-2 rounded-full backdrop-blur-sm border border-slate-200 dark:border-slate-800" onClick={onNavLanding}>
+            <Icon name="ArrowLeft" size={24} />
+          </div>
+          
+          <div className="w-full max-w-md bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border border-white/40 dark:border-slate-700/50 rounded-3xl p-8 sm:p-10 shadow-2xl relative z-10">
+            <div className="w-12 h-12 bg-emerald-500 rounded-xl flex items-center justify-center mx-auto mb-6 shadow-sm">
+              <Icon name="Compass" size={24} className="text-white" />
+            </div>
+            <h2 className="text-2xl font-bold text-center text-slate-900 dark:text-white mb-2">{isSignUp ? 'Create an account' : 'Welcome back'}</h2>
+            <p className="text-center text-slate-500 text-sm mb-8">Enter your details to continue to Humsafar.</p>
+            
+            <form onSubmit={handleSubmit} className="space-y-4">
+              {isSignUp && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-500 mb-1.5 uppercase tracking-wider">Username</label>
+                  <input type="text" required placeholder="Neo" value={username} onChange={e => setUsername(e.target.value)} className="w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 min-h-[44px] focus:ring-1 focus:ring-emerald-500 shadow-sm" />
+                </div>
+              )}
+              <div>
+                <label className="block text-xs font-semibold text-slate-500 mb-1.5 uppercase tracking-wider">Email</label>
+                <input type="email" required placeholder="neo@matrix.com" value={email} onChange={e => setEmail(e.target.value)} className="w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 min-h-[44px] focus:ring-1 focus:ring-emerald-500 shadow-sm" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-500 mb-1.5 uppercase tracking-wider">Password</label>
+                <input type="password" required placeholder="••••••••" value={password} onChange={e => setPassword(e.target.value)} className="w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 min-h-[44px] focus:ring-1 focus:ring-emerald-500 shadow-sm" />
+              </div>
+              
+              {error && <div className="text-red-500 text-sm p-3 bg-red-50 dark:bg-red-950/30 rounded-lg">{error}</div>}
+              
+              <button disabled={loading} className="w-full bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:bg-slate-800 font-semibold py-3 min-h-[44px] rounded-xl shadow-sm disabled:opacity-50 mt-6">
+                {loading ? 'Processing...' : 'Continue with Email'}
+              </button>
+            </form>
+
+            <div className="relative flex items-center py-6">
+              <div className="flex-grow border-t border-slate-200 dark:border-slate-800"></div>
+              <span className="flex-shrink-0 px-4 text-xs font-medium text-slate-400 uppercase">OR</span>
+              <div className="flex-grow border-t border-slate-200 dark:border-slate-800"></div>
+            </div>
+
+            <button type="button" onClick={handleGoogleSignIn} disabled={loading} className="w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-white hover:bg-slate-50 dark:hover:bg-slate-900 font-medium py-3 min-h-[44px] rounded-xl flex items-center justify-center space-x-3 shadow-sm transition-colors">
+               <svg className="w-5 h-5" viewBox="0 0 24 24"><path fill="currentColor" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/><path fill="currentColor" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/><path fill="currentColor" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" fill="#FBBC05"/><path fill="currentColor" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" fill="#EA4335"/></svg>
+               <span>Continue with Google</span>
+            </button>
+
+            <p className="text-center text-sm text-slate-500 mt-8">
+              {isSignUp ? 'Already have an account?' : "Don't have an account?"}
+              <button onClick={() => { setIsSignUp(!isSignUp); setError(''); }} className="ml-2 text-slate-900 dark:text-white font-semibold hover:underline">
+                {isSignUp ? 'Sign In' : 'Sign Up'}
+              </button>
+            </p>
+          </div>
+        </div>
+      );
+    };
+
+    // --- VIEW 1.5: USERNAME SETUP ---
+    const UsernameSetup = ({ pendingUser, onComplete }) => {
+      const [username, setUsername] = useState('');
+      const [error, setError] = useState('');
+      const [loading, setLoading] = useState(false);
+
+      const handleSubmit = async (e) => {
+        e.preventDefault();
+        if (!username.trim()) return;
+        setError(''); setLoading(true);
+        const { doc, setDoc, updateProfile } = window.fbMethods;
+        try {
+          await setDoc(doc(window.fbDb, "users", pendingUser.uid), { username: username.trim(), email: pendingUser.email });
+          await updateProfile(pendingUser, { displayName: username.trim() });
+          window.dispatchEvent(new CustomEvent('auth-updated', { detail: { displayName: username.trim() } }));
+          onComplete();
+        } catch (err) {
+          setError(err.message); setLoading(false);
+        }
+      };
+
+      return (
+        <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50 dark:bg-slate-950 p-4 relative overflow-hidden">
+          <div className="fixed inset-0 overflow-hidden pointer-events-none z-0"><div className="bg-mesh-gradient dark:opacity-20"></div></div>
+          <div className="w-full max-w-md bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border border-white/40 dark:border-slate-700/50 rounded-3xl p-8 shadow-2xl relative z-10">
+            <h2 className="text-2xl font-bold text-center mb-2">Welcome to Humsafar</h2>
+            <p className="text-slate-500 text-center mb-8 text-sm">Choose your Username.</p>
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <input type="text" required value={username} onChange={e => setUsername(e.target.value)} className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 min-h-[44px]" placeholder="Neo" />
+              {error && <div className="text-red-500 text-sm">{error}</div>}
+              <button disabled={loading} className="w-full bg-emerald-500 text-white font-semibold py-3 min-h-[44px] rounded-xl mt-4">{loading ? 'Processing...' : 'Complete Setup'}</button>
+            </form>
+          </div>
+        </div>
+      );
+    };
+
+    // --- DASHBOARD COMPONENTS ---
+    const StatCard = ({ title, value, icon, color }) => (
+      <div className="bg-white/70 dark:bg-slate-900/70 backdrop-blur-xl border border-white/20 dark:border-slate-800 rounded-3xl p-6 shadow-sm flex items-center space-x-4 transition-transform hover:scale-105">
+        <div className={`w-12 h-12 min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center shadow-sm ${color}`}>
+          <Icon name={icon} size={24} className="text-white" />
+        </div>
+        <div>
+          <h4 className="text-slate-500 text-xs font-semibold uppercase tracking-wider mb-1">{title}</h4>
+          <span className="text-2xl font-bold text-slate-900 dark:text-white">{value}</span>
+        </div>
+      </div>
+    );
+
+    const CourseAnalytics = ({ courses, daysInMonth, currentDate }) => {
+      // Line Graph Data
+      const year = currentDate.getFullYear();
+      const month = currentDate.getMonth();
+      const data = Array.from({ length: daysInMonth }).map((_, i) => {
+        const dateStr = generateDateKey(year, month, i + 1);
+        const count = (courses || []).filter(c => c?.dailyMap?.[dateStr]).length;
+        return { day: i+1, count };
+      });
+      const maxCount = Math.max(1, ...data.map(d => d.count));
+      
+      const width = 600; const height = 200;
+      const points = data.map((d, i) => {
+        const x = (i / (daysInMonth - 1)) * width;
+        const y = height - ((d.count / maxCount) * height);
+        return `${x},${y}`;
+      }).join(' ');
+
+      return (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 w-full mb-8">
+          <div className="bg-white/70 dark:bg-slate-900/70 backdrop-blur-xl border border-white/20 dark:border-slate-800 rounded-3xl shadow-sm p-6 flex flex-col h-[400px]">
+            <h3 className="font-bold flex items-center space-x-2 mb-6 text-sm uppercase tracking-wide text-slate-500">
+              <Icon name="BarChart2" size={18} className="text-emerald-500" /><span>Detailed Course Analysis</span>
+            </h3>
+            <div className="flex-1 overflow-y-auto pr-2 space-y-6 hide-scrollbar max-h-[300px]">
+              {(courses || []).length === 0 ? <div className="text-sm text-slate-500 text-center mt-10">No courses yet.</div> : courses.map(c => {
+                const percent = c?.totalLectures > 0 ? Math.min(100, ((c?.completedLectures || 0) / c.totalLectures) * 100) : 0;
+                return (
+                  <div key={c.id} className="space-y-2">
+                    <div className="flex justify-between items-center text-sm">
+                      <span className="font-semibold truncate pr-4 text-slate-900 dark:text-slate-200">{c.name}</span>
+                      <span className="font-mono font-medium text-slate-500">{Math.round(percent)}%</span>
+                    </div>
+                    <div className="h-2.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                      <div className="h-full rounded-full bg-emerald-500 transition-all duration-500" style={{ width: `${percent}%` }} />
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+
+          <div className="bg-white/70 dark:bg-slate-900/70 backdrop-blur-xl border border-white/20 dark:border-slate-800 rounded-3xl shadow-sm p-6 flex flex-col h-[400px]">
+             <h3 className="font-bold flex items-center space-x-2 mb-6 text-sm uppercase tracking-wide text-slate-500">
+              <Icon name="Activity" size={18} className="text-emerald-500" /><span>Daily Course Momentum</span>
+            </h3>
+            <div className="flex-1 relative flex flex-col pt-10 pb-4 overflow-hidden">
+              <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-full overflow-visible drop-shadow-md">
+                <defs>
+                  <linearGradient id="line-gradient" x1="0" x2="0" y1="0" y2="1">
+                    <stop offset="0%" stopColor="#10b981" stopOpacity="0.4" />
+                    <stop offset="100%" stopColor="#10b981" stopOpacity="0" />
+                  </linearGradient>
+                </defs>
+                <path d={`M 0,${height} L ${points} L ${width},${height} Z`} fill="url(#line-gradient)" />
+                <polyline points={points} fill="none" stroke="#10b981" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+                {data.map((d, i) => {
+                  const x = (i / (daysInMonth - 1)) * width;
+                  const y = height - ((d.count / maxCount) * height);
+                  return <circle key={i} cx={x} cy={y} r="6" fill="#fff" stroke="#10b981" strokeWidth="3" className="hover:r-8 transition-all cursor-pointer">
+                    <title>{d.count} Courses Studied on Day {d.day}</title>
+                  </circle>
+                })}
+              </svg>
+              <div className="absolute bottom-0 w-full flex justify-between text-[10px] text-slate-400 font-mono mt-2">
+                <span>Day 1</span><span>Day {daysInMonth}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    };
+
+    const Mitra2Pane = ({ user, courses }) => {
+      const [chats, setChats] = useState([]);
+      const [activeChatId, setActiveChatId] = useState(null);
+      const [messages, setMessages] = useState([]);
+      const [input, setInput] = useState('');
+      const [isLoading, setIsLoading] = useState(false);
+      const chatRef = useRef(null);
+      const textAreaRef = useRef(null);
+      const [showScrollDown, setShowScrollDown] = useState(false);
+      
+      const [isSidebarOpen, setIsSidebarOpen] = useState(window.innerWidth > 768);
+      const [editingChatId, setEditingChatId] = useState(null);
+      const [editTitle, setEditTitle] = useState('');
+      const [copiedIndex, setCopiedIndex] = useState(null);
+
+      useEffect(() => {
+        const handleWinResize = () => { if (window.innerWidth <= 768) setIsSidebarOpen(false); };
+        window.addEventListener('resize', handleWinResize);
+        return () => window.removeEventListener('resize', handleWinResize);
+      }, []);
+
+      useEffect(() => {
+        if (!user) return;
+        const { collection, query, orderBy, onSnapshot } = window.fbMethods;
+        const q = query(collection(window.fbDb, `users/${user.uid}/chats`), orderBy('updatedAt', 'desc'));
+        const unsub = onSnapshot(q, snap => {
+           const cData = [];
+           snap.forEach(doc => cData.push({ id: doc.id, ...doc.data() }));
+           setChats(cData);
+           if (cData.length > 0 && !activeChatId) {
+             setActiveChatId(cData[0].id);
+             setMessages(cData[0].messages || []);
+           }
+        });
+        return () => unsub();
+      }, [user]);
+
+      const createNewChat = async () => {
+        const { collection, addDoc, serverTimestamp } = window.fbMethods;
+        const newRef = await addDoc(collection(window.fbDb, `users/${user.uid}/chats`), {
+          title: 'New Conversation',
+          messages: [{ role: 'model', text: 'Hi! I am Mitra. How can I assist your learning today?' }],
+          updatedAt: serverTimestamp()
+        });
+        setActiveChatId(newRef.id);
+        setMessages([{ role: 'model', text: 'Hi! I am Mitra. How can I assist your learning today?' }]);
+        if (window.innerWidth <= 768) setIsSidebarOpen(false);
+      };
+
+      const selectChat = (chat) => {
+        setActiveChatId(chat.id);
+        setMessages(chat.messages || []);
+        if (window.innerWidth <= 768) setIsSidebarOpen(false);
+      };
+
+      const deleteChat = async (id, e) => {
+        e.stopPropagation();
+        if (window.confirm('Are you sure you want to delete this chat?')) {
+          const { doc, deleteDoc } = window.fbMethods;
+          await deleteDoc(doc(window.fbDb, `users/${user.uid}/chats`, id));
+          if (activeChatId === id) { setActiveChatId(null); setMessages([]); }
+        }
+      };
+
+      const saveRename = async (id) => {
+         if (!editTitle.trim()) return setEditingChatId(null);
+         const { doc, updateDoc } = window.fbMethods;
+         await updateDoc(doc(window.fbDb, `users/${user.uid}/chats`, id), { title: editTitle.trim() });
+         setEditingChatId(null);
+      };
+
+      const copyText = (text, index) => {
+         navigator.clipboard.writeText(text);
+         setCopiedIndex(index);
+         setTimeout(() => setCopiedIndex(null), 2000);
+      };
+
+      const handleInputResize = () => {
+         if (textAreaRef.current) {
+            textAreaRef.current.style.height = 'auto';
+            textAreaRef.current.style.height = Math.min(textAreaRef.current.scrollHeight, 128) + 'px';
+         }
+      };
+
+      const scrollToBottom = () => chatRef.current?.scrollTo({ top: chatRef.current.scrollHeight, behavior: 'smooth' });
+      useEffect(() => { scrollToBottom(); setShowScrollDown(false); }, [messages]);
+
+      const handleSend = async () => {
+        if (!input.trim() || isLoading || !activeChatId) return;
+        const userMsg = input.trim();
+        setInput(''); 
+        if (textAreaRef.current) textAreaRef.current.style.height = 'auto';
+        setIsLoading(true);
+        const newHistory = [...messages, { role: 'user', text: userMsg }];
+        setMessages([...newHistory, { role: 'thinking' }]);
+
+        try {
+          const coursesContext = (courses || []).map(c => `${c?.name || 'Course'}: ${c?.completedLectures || 0}/${c?.totalLectures || 0}`).join(', ');
+          const systemPrompt = `You are Mitra. Context: ${coursesContext}. Give concise Markdown advice.`;
+          const safeHistory = newHistory.filter(m => m.role === 'user' || m.role === 'model');
+          
+          const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${GEMINI_API_KEY}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [
+                { role: 'user', parts: [{ text: systemPrompt }] },
+                ...safeHistory.map(m => ({ role: m.role, parts: [{ text: m.text }] }))
+              ]
+            })
+          });
+          
+          const data = await response.json();
+          const botText = data.candidates?.[0]?.content?.parts?.[0]?.text || "Error processing.";
+          const finalMessages = [...newHistory, { role: 'model', text: botText }];
+          
+          setMessages(finalMessages);
+          const { doc, updateDoc, serverTimestamp } = window.fbMethods;
+          const updateData = { messages: finalMessages, updatedAt: serverTimestamp() };
+          if (newHistory.length <= 2) {
+             updateData.title = userMsg.slice(0,25) + '...';
+          }
+          await updateDoc(doc(window.fbDb, `users/${user.uid}/chats`, activeChatId), updateData);
+        } catch (err) {
+          setMessages([...newHistory, { role: 'model', text: `Connection error: ${err.message}` }]);
+        } finally {
+          setIsLoading(false);
+        }
+      };
+
+      return (
+        <div className="bg-white/70 dark:bg-slate-900/70 backdrop-blur-xl border border-white/20 dark:border-slate-800 rounded-3xl shadow-sm overflow-hidden flex h-[600px] w-full mb-10 relative">
+          
+          {/* Overlay for mobile sidebar */}
+          {isSidebarOpen && window.innerWidth <= 768 && (
+             <div className="absolute inset-0 bg-slate-900/50 backdrop-blur-sm z-20" onClick={() => setIsSidebarOpen(false)}></div>
+          )}
+
+          <div className={`absolute md:relative z-30 h-full flex flex-col bg-slate-50/95 dark:bg-slate-950/95 md:bg-transparent backdrop-blur-xl border-r border-slate-200 dark:border-slate-800 transition-all duration-300 ease-in-out ${isSidebarOpen ? 'w-72 translate-x-0' : 'w-72 -translate-x-full md:w-0 md:translate-x-0 md:border-none'}`}>
+             <div className={`flex flex-col h-full w-72 ${isSidebarOpen ? 'opacity-100' : 'opacity-0 md:hidden'} transition-opacity duration-300 delay-100`}>
+               <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                  <span className="font-bold text-sm tracking-wide">Chat History</span>
+                  <button onClick={createNewChat} className="p-2 bg-emerald-500 text-white rounded-lg hover:bg-emerald-600 transition-colors"><Icon name="Plus" size={16}/></button>
+               </div>
+               <div className="flex-1 overflow-y-auto hide-scrollbar p-2 space-y-1">
+                 {chats.map(c => (
+                   <div key={c.id} onClick={()=>selectChat(c)} className={`group relative w-full text-left p-3 rounded-xl text-sm font-medium transition-colors cursor-pointer flex items-center justify-between ${activeChatId === c.id ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-400' : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400'}`}>
+                     {editingChatId === c.id ? (
+                        <input autoFocus value={editTitle} onChange={e=>setEditTitle(e.target.value)} onBlur={()=>saveRename(c.id)} onKeyDown={e=>{if(e.key==='Enter') saveRename(c.id)}} onClick={e=>e.stopPropagation()} className="w-full bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded px-2 py-1 text-xs text-slate-900 dark:text-white" />
+                     ) : (
+                        <span className="truncate pr-4">{c.title || 'New Conversation'}</span>
+                     )}
+                     {editingChatId !== c.id && (
+                        <div className="absolute right-2 opacity-0 group-hover:opacity-100 flex space-x-1 bg-white/80 dark:bg-slate-800/80 backdrop-blur rounded p-0.5">
+                           <button onClick={(e)=>{e.stopPropagation(); setEditTitle(c.title || 'New Conversation'); setEditingChatId(c.id);}} className="p-1 hover:bg-slate-200 dark:hover:bg-slate-700 rounded text-slate-500 hover:text-blue-500"><Icon name="Edit2" size={14}/></button>
+                           <button onClick={(e)=>deleteChat(c.id, e)} className="p-1 hover:bg-slate-200 dark:hover:bg-slate-700 rounded text-slate-500 hover:text-red-500"><Icon name="Trash2" size={14}/></button>
+                        </div>
+                     )}
+                   </div>
+                 ))}
+                 {chats.length === 0 && <div className="p-4 text-xs text-center text-slate-400">No chats yet.</div>}
+               </div>
+             </div>
+          </div>
+          
+          <div className="flex-1 flex flex-col relative bg-transparent min-w-0">
+             <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center bg-white/50 dark:bg-slate-900/50 backdrop-blur-sm z-10 shrink-0">
+                <button onClick={()=>setIsSidebarOpen(!isSidebarOpen)} className="p-2 mr-3 text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors">
+                   <Icon name={isSidebarOpen ? "PanelLeftClose" : "PanelLeftOpen"} size={20}/>
+                </button>
+                <span className="font-bold text-sm">Mitra AI</span>
+             </div>
+
+             <div ref={chatRef} onScroll={(e) => setShowScrollDown(e.target.scrollHeight - e.target.scrollTop - e.target.clientHeight > 80)} className="flex-1 overflow-y-auto p-5 space-y-4 scroll-smooth">
+               {messages.map((m, i) => (
+                <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                  {m.role === 'thinking' ? (
+                    <div className="flex items-center space-x-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/50 rounded-2xl px-5 py-4 shadow-sm">
+                      <div className="thinking-dot"></div><div className="thinking-dot"></div><div className="thinking-dot"></div>
+                    </div>
+                  ) : m.role === 'model' ? (
+                    <div className="relative group markdown-content max-w-[85%] rounded-2xl px-5 pt-3.5 pb-8 text-sm shadow-sm bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/50 rounded-tl-sm">
+                      <div dangerouslySetInnerHTML={{ __html: window.marked ? window.marked.parse(m.text) : m.text }}></div>
+                      <button onClick={()=>copyText(m.text, i)} className="absolute bottom-2 right-2 p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 hover:text-emerald-500 transition-colors">
+                         <Icon name={copiedIndex === i ? "Check" : "Copy"} size={14} className={copiedIndex === i ? "text-emerald-500" : ""} />
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="max-w-[85%] rounded-2xl px-5 py-3.5 text-sm shadow-sm bg-emerald-500 text-white rounded-tr-sm whitespace-pre-wrap">{m.text}</div>
+                  )}
+                </div>
+               ))}
+               {messages.length === 0 && <div className="h-full flex flex-col items-center justify-center text-slate-400 space-y-3 opacity-50"><Icon name="Sparkles" size={32}/><p>Start a conversation</p></div>}
+             </div>
+             
+             {showScrollDown && (
+              <button onClick={scrollToBottom} className="absolute bottom-24 right-5 p-2 bg-slate-900 text-white rounded-full shadow-xl z-20"><Icon name="ChevronDown" size={18} /></button>
+             )}
+             
+             <div className="p-4 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 z-10 flex items-end space-x-2 shrink-0">
+              <textarea 
+                ref={textAreaRef}
+                value={input} 
+                onChange={e=>{setInput(e.target.value); handleInputResize();}}
+                onKeyDown={e=>{
+                   if(e.key === 'Enter' && !e.shiftKey) {
+                     e.preventDefault();
+                     handleSend();
+                   }
+                }}
+                disabled={isLoading||!activeChatId} 
+                placeholder={activeChatId ? "Ask Mitra... (Shift+Enter for new line)" : "Create a chat first"} 
+                className="flex-1 bg-slate-100 dark:bg-slate-800 rounded-xl px-4 py-3 min-h-[44px] max-h-32 text-sm focus:outline-none focus:ring-1 focus:ring-emerald-500 resize-none hide-scrollbar" 
+                rows={1}
+              />
+              <button onClick={handleSend} disabled={isLoading||!activeChatId||!input.trim()} className="bg-emerald-500 text-white px-5 py-3 h-[44px] rounded-xl hover:bg-emerald-600 disabled:opacity-50 shadow-sm flex items-center justify-center shrink-0 transition-colors"><Icon name="Send" size={18} /></button>
+             </div>
+          </div>
+        </div>
+      );
+    }
+    const Dashboard = ({ user, toggleTheme }) => {
+      const [courses, setCourses] = useState([]);
+      const [loadingData, setLoadingData] = useState(true);
+      const [newCourseName, setNewCourseName] = useState('');
+      const [newCourseTotal, setNewCourseTotal] = useState('');
+      const [dropdownOpen, setDropdownOpen] = useState(false);
+      
+      const [currentDate, setCurrentDate] = useState(new Date());
+      const currentYear = currentDate.getFullYear();
+      const currentMonth = currentDate.getMonth();
+      const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
+      const monthStr = String(currentMonth + 1).padStart(2, '0');
+      const monthYearKey = `${currentYear}-${monthStr}`;
+      
+      const monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+      const formattedMonthYear = `${monthNames[currentMonth]} ${currentYear}`;
+
+      const goToPreviousMonth = () => setCurrentDate(prev => new Date(prev.getFullYear(), prev.getMonth() - 1, 1));
+      const goToNextMonth = () => setCurrentDate(prev => new Date(prev.getFullYear(), prev.getMonth() + 1, 1));
+
+      useEffect(() => {
+        if (!user) return;
+        const { collection, query, where, onSnapshot } = window.fbMethods;
+        const q = query(collection(window.fbDb, "courses"), where("userId", "==", user.uid));
+        const unsubscribe = onSnapshot(q, (snapshot) => {
+          const coursesData = [];
+          snapshot.forEach((doc) => coursesData.push({ id: doc.id, ...doc.data() }));
+          coursesData.sort((a,b) => (a.createdAt || 0) - (b.createdAt || 0));
+          setCourses(coursesData);
+          setLoadingData(false);
+        });
+        return () => unsubscribe();
+      }, [user]);
+
+      const addCourse = async (e) => {
+        e.preventDefault();
+        if (!newCourseName.trim() || !newCourseTotal) return;
+        const { collection, addDoc } = window.fbMethods;
+        await addDoc(collection(window.fbDb, "courses"), {
+          userId: user.uid, name: newCourseName.trim(), completedLectures: 0, totalLectures: parseInt(newCourseTotal), dailyMap: {}, createdAt: Date.now()
+        });
+        setNewCourseName(''); setNewCourseTotal('');
+      };
+
+      const updateCompleted = async (id, newCompleted) => {
+        const course = courses.find(c => c.id === id);
+        if (!course || newCompleted < 0 || newCompleted > course.totalLectures) return;
+        const { doc, updateDoc } = window.fbMethods;
+        await updateDoc(doc(window.fbDb, "courses", id), { completedLectures: newCompleted });
+      };
+
+      const toggleDay = async (id, day) => {
+        const course = courses.find(c => c.id === id);
+        if (!course) return;
+        const dateStr = generateDateKey(currentDate.getFullYear(), currentDate.getMonth(), day);
+        const newDailyMap = { ...course.dailyMap };
+        newDailyMap[dateStr] = !newDailyMap[dateStr];
+        const { doc, updateDoc } = window.fbMethods;
+        await updateDoc(doc(window.fbDb, "courses", id), { dailyMap: newDailyMap });
+      };
+
+      const handleLogout = () => window.fbMethods.signOut(window.fbAuth);
+
+      const calculateStreak = () => {
+        let streak = 0;
+        let d = new Date();
+        while (true) {
+          const dateStr = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+          if (courses.some(c => c?.dailyMap?.[dateStr])) {
+            streak++;
+            d.setDate(d.getDate() - 1);
+          } else {
+            if (streak === 0 && d.getDate() === new Date().getDate() && d.getMonth() === new Date().getMonth()) {
+                d.setDate(d.getDate() - 1);
+                continue;
+            }
+            break;
+          }
+        }
+        return streak;
+      };
+
+      if (loadingData) {
+        return (
+          <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-emerald-500 flex flex-col items-center justify-center space-y-4">
+            <Icon name="Loader2" size={48} className="animate-spin shadow-lg rounded-full" />
+            <div className="font-mono text-sm tracking-widest uppercase">Loading your workspace...</div>
+          </div>
+        );
+      }
+
+      return (
+        <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white pb-20 relative overflow-hidden transition-colors duration-300">
+          <div className="fixed inset-0 overflow-hidden pointer-events-none z-0"><div className="bg-mesh-gradient dark:opacity-20"></div></div>
+          
+          <header className="px-6 py-4 border-b border-white/20 dark:border-slate-800 bg-white/70 dark:bg-slate-900/70 backdrop-blur-md flex justify-between items-center sticky top-0 z-50 shadow-sm">
+            <div className="flex items-center space-x-3">
+              <div className="w-10 h-10 min-w-[44px] min-h-[44px] bg-emerald-500 rounded-xl flex items-center justify-center shadow-lg"><Icon name="Compass" size={24} className="text-white" /></div>
+              <span className="text-xl font-bold tracking-tight">Humsafar Dashboard</span>
+            </div>
+            <div className="flex items-center space-x-4 relative">
+              <span className="text-lg font-bold hidden sm:inline-block tracking-tight">Welcome, {user.displayName || 'Traveler'}! 👋</span>
+              <button onClick={() => setDropdownOpen(!dropdownOpen)} className="w-10 h-10 min-w-[44px] min-h-[44px] rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-bold shadow-md focus:outline-none flex items-center justify-center transition-transform hover:scale-105">
+                {user.displayName?.[0]?.toUpperCase() || 'U'}
+              </button>
+              {dropdownOpen && (
+                <div className="absolute top-12 right-0 w-48 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl py-2 z-50">
+                   <div className="px-4 py-2 border-b border-slate-100 dark:border-slate-800 text-xs text-slate-500 truncate">{user.email}</div>
+                   <button onClick={()=>{toggleTheme(); setDropdownOpen(false)}} className="w-full text-left px-4 py-3 min-h-[44px] text-sm hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center space-x-2"><Icon name="Moon" size={16}/><span>Toggle Theme</span></button>
+                   <button onClick={handleLogout} className="w-full text-left px-4 py-3 min-h-[44px] text-sm hover:bg-slate-50 dark:hover:bg-slate-800 text-red-500 flex items-center space-x-2"><Icon name="LogOut" size={16}/><span>Logout</span></button>
+                </div>
+              )}
+            </div>
+          </header>
+
+          <main className="max-w-7xl mx-auto px-4 sm:px-6 mt-8 relative z-10">
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
+               <StatCard title="Active Courses" value={courses.length} icon="BookOpen" color="bg-blue-500" />
+               <StatCard title="Lectures Done" value={courses.reduce((a,c)=>a+(c?.completedLectures || 0), 0)} icon="CheckCircle" color="bg-emerald-500" />
+               <StatCard title="Current Streak" value={`${calculateStreak()}`} icon="Flame" color="bg-orange-500" />
+               <StatCard title="Overall Progress" value={`${Math.round(courses.reduce((a,c)=>a+(c?.totalLectures ? (c?.completedLectures||0)/c.totalLectures : 0),0)/(courses.length||1)*100)}%`} icon="Target" color="bg-indigo-500" />
+            </div>
+
+            <form onSubmit={addCourse} className="bg-white/70 dark:bg-slate-900/70 backdrop-blur-xl border border-white/20 dark:border-slate-800 rounded-3xl shadow-sm p-4 md:p-6 mb-8 flex flex-col sm:flex-row items-center gap-4">
+              <input type="text" value={newCourseName} onChange={e=>setNewCourseName(e.target.value)} placeholder="Course Name" className="w-full sm:flex-1 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 min-h-[44px] focus:ring-2 focus:ring-emerald-500" required />
+              <input type="number" value={newCourseTotal} onChange={e=>setNewCourseTotal(e.target.value)} placeholder="Total Lectures" className="w-full sm:w-48 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 min-h-[44px] focus:ring-2 focus:ring-emerald-500" min="1" required />
+              <button type="submit" className="w-full sm:w-auto bg-emerald-500 text-white px-6 py-3 min-h-[44px] rounded-xl hover:bg-emerald-600 font-semibold shadow-sm transition-colors whitespace-nowrap">Add Course</button>
+            </form>
+            
+            <div className="flex justify-between items-center mb-6">
+              <h2 className="text-xl font-bold tracking-tight">Course Journey</h2>
+              <div className="flex items-center space-x-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-full p-1 shadow-sm">
+                 <button onClick={goToPreviousMonth} className="p-2 text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full transition-colors"><Icon name="ChevronLeft" size={18} /></button>
+                 <span className="font-bold w-36 text-center text-sm tracking-wide">{formattedMonthYear}</span>
+                 <button onClick={goToNextMonth} className="p-2 text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full transition-colors"><Icon name="ChevronRight" size={18} /></button>
+              </div>
+            </div>
+
+            <div className="mb-8 bg-white/70 dark:bg-slate-900/70 backdrop-blur-xl border border-white/20 dark:border-slate-800 rounded-3xl shadow-sm overflow-hidden relative">
+               <div className="w-full max-h-[500px] overflow-auto hide-scrollbar">
+                  <div className="min-w-max flex flex-col">
+                     <div className="flex h-16 border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/90 sticky top-0 z-20">
+                        <div className="w-80 flex-shrink-0 sticky left-0 z-30 bg-slate-50/90 dark:bg-slate-950/90 backdrop-blur border-r border-slate-200 dark:border-slate-800 shadow-[2px_0_10px_rgba(0,0,0,0.03)] flex items-center px-6 font-semibold text-xs uppercase tracking-widest text-slate-500">
+                           Course Journey
+                        </div>
+                        {Array.from({ length: daysInMonth }).map((_, i) => (
+                           <div key={i} className="w-14 flex-shrink-0 flex flex-col items-center justify-center border-r border-slate-200 dark:border-slate-800 text-xs bg-slate-50/90 dark:bg-slate-950/90 backdrop-blur">
+                             <span className="text-slate-400 font-medium mb-0.5">{new Date(currentYear, currentMonth, i+1).toLocaleDateString('en-US', {weekday:'narrow'})}</span>
+                             <span className="font-bold">{i + 1}</span>
+                           </div>
+                        ))}
+                     </div>
+                     
+                     {courses.map(c => (
+                        <div key={c.id} className="flex h-20 border-b border-slate-200 dark:border-slate-800">
+                           <div className="w-80 flex-shrink-0 sticky left-0 z-10 bg-white/90 dark:bg-slate-900/90 backdrop-blur border-r border-slate-200 dark:border-slate-800 shadow-[2px_0_10px_rgba(0,0,0,0.03)] flex items-center px-4 justify-between group">
+                              <div className="flex-1 overflow-hidden mr-2">
+                                <span className="font-semibold truncate text-sm" title={c.name}>{c.name}</span>
+                                <div className="flex items-center space-x-3 mt-1.5 bg-slate-100 dark:bg-slate-950 w-fit px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-800">
+                                  <button onClick={() => updateCompleted(c.id, c.completedLectures - 1)} className="text-slate-400 hover:text-red-500 min-w-[32px] min-h-[32px] flex items-center justify-center"><Icon name="Minus" size={14} /></button>
+                                  <span className="text-xs font-mono font-medium">{c.completedLectures} / {c.totalLectures}</span>
+                                  <button onClick={() => updateCompleted(c.id, c.completedLectures + 1)} className="text-slate-400 hover:text-emerald-500 min-w-[32px] min-h-[32px] flex items-center justify-center"><Icon name="Plus" size={14} /></button>
+                                </div>
+                              </div>
+                              <button onClick={() => window.fbMethods.deleteDoc(window.fbMethods.doc(window.fbDb, "courses", c.id))} className="text-red-400 hover:text-red-500 p-2 bg-red-50 dark:bg-red-950/30 rounded-lg min-w-[36px] min-h-[36px] flex items-center justify-center"><Icon name="Trash2" size={16}/></button>
+                           </div>
+                           {Array.from({ length: daysInMonth }).map((_, i) => {
+                             const dateStr = generateDateKey(currentYear, currentMonth, i + 1);
+                             const isDone = c.dailyMap?.[dateStr];
+                             return (
+                               <div key={i} onClick={() => toggleDay(c.id, i+1)} className="w-14 flex-shrink-0 border-r border-slate-200 dark:border-slate-800 flex items-center justify-center cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors group">
+                                 <div className={`w-7 h-7 rounded-lg border-2 transition-all flex items-center justify-center ${isDone ? 'bg-emerald-500 border-emerald-500 scale-110 shadow-sm' : 'border-slate-300 dark:border-slate-700'}`}>
+                                   {isDone && <Icon name="Check" size={16} className="text-white" />}
+                                 </div>
+                               </div>
+                             );
+                           })}
+                        </div>
+                     ))}
+                  </div>
+               </div>
+            </div>
+
+            <CourseAnalytics courses={courses} daysInMonth={daysInMonth} currentDate={currentDate} />
+            <Mitra2Pane user={user} courses={courses} />
+          </main>
+        </div>
+      );
+    };
+
+    const App = () => {
+      const [view, setView] = useState('landing');
+      const [user, setUser] = useState(null);
+      const [pendingNewUser, setPendingNewUser] = useState(null);
+      const [loading, setLoading] = useState(true);
+      const [firebaseReady, setFirebaseReady] = useState(!!window.fbAuth);
+
+      useEffect(() => {
+        if (!window.fbAuth) {
+          const handler = () => setFirebaseReady(true);
+          window.addEventListener('firebase-ready', handler);
+          return () => window.removeEventListener('firebase-ready', handler);
+        }
+      }, []);
+
+      useEffect(() => {
+        const h = (e) => { if (window.fbAuth?.currentUser) setUser({ ...window.fbAuth.currentUser, ...e.detail }); };
+        window.addEventListener('auth-updated', h);
+        return () => window.removeEventListener('auth-updated', h);
+      }, []);
+
+      useEffect(() => {
+        if (!firebaseReady) return;
+        const { onAuthStateChanged, getDoc, doc } = window.fbMethods;
+        const unsubscribe = onAuthStateChanged(window.fbAuth, async (u) => {
+          if (u) {
+            try {
+              const userDoc = await getDoc(doc(window.fbDb, "users", u.uid));
+              if (userDoc.exists()) {
+                setUser({ ...u, displayName: userDoc.data().username });
+                if (view !== 'dashboard') setView('dashboard');
+              } else {
+                setPendingNewUser(u);
+                setView('username-setup');
+              }
+            } catch (err) {
+              setUser(u); setView('dashboard');
+            }
+          } else {
+            setUser(null); setPendingNewUser(null);
+            if (view === 'dashboard' || view === 'username-setup') setView('landing');
+          }
+          setLoading(false);
+        });
+        return () => unsubscribe();
+      }, [firebaseReady, view]);
+
+      const toggleTheme = () => {
+         const isDark = document.documentElement.classList.toggle('dark');
+      }
+
+      if (!firebaseReady || loading) {
+        return (
+          <div className="h-screen flex flex-col items-center justify-center bg-slate-50 dark:bg-slate-950 text-emerald-500 space-y-4">
+            <Icon name="Compass" size={48} className="animate-pulse shadow-lg rounded-full" />
+            <div className="font-mono text-sm tracking-widest uppercase">Initializing...</div>
+          </div>
+        );
+      }
+
+      return (
+        <div className="animate-in fade-in duration-500">
+          {view === 'landing' && <Landing onNavAuth={() => setView('auth')} />}
+          {view === 'auth' && <Auth onNavLanding={() => setView('landing')} />}
+          {view === 'username-setup' && <UsernameSetup pendingUser={pendingNewUser} onComplete={() => setView('dashboard')} />}
+          {view === 'dashboard' && <Dashboard user={user} toggleTheme={toggleTheme} />}
+        </div>
+      );
+    };
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>

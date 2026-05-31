@@ -1,0 +1,15 @@
+# Local Environment Configs
+config.js
+.env
+
+# Dependencies (if ever moving away from CDN)
+node_modules/
+.pnp
+.pnp.js
+
+# Testing
+coverage/
+
+# OS Files
+.DS_Store
+Thumbs.db
